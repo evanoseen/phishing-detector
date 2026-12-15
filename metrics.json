@@ -1,0 +1,11 @@
+{
+  "train_urls": 159808,
+  "test_urls": 39995,
+  "accuracy": 0.8734,
+  "precision": 0.8964,
+  "recall": 0.8433,
+  "false_alarm_rate": 0.0967,
+  "false_alarm_rate_homepages": 0.1582,
+  "openphish_urls": 160,
+  "openphish_caught": 0.6
+}

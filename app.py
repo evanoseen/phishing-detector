@@ -1,77 +1,63 @@
-import streamlit as st
+import json
 import pickle
-import numpy as np
-from features import extract_features, FEATURE_NAMES
+from pathlib import Path
 
+import streamlit as st
+
+from features import normalize, signals
+
+HERE = Path(__file__).parent
 st.set_page_config(page_title="Phishing URL Detector", page_icon="🔍", layout="centered")
+
 
 @st.cache_resource
 def load_model():
-    with open("model.pkl", "rb") as f:
-        return pickle.load(f)
+    return pickle.loads((HERE / "model.pkl").read_bytes())
+
 
 model = load_model()
+metrics = json.loads((HERE / "metrics.json").read_text())
 
-# ── Header ────────────────────────────────────────────────────────────────
-st.title("🔍 Phishing URL Detector")
-st.caption("Machine learning model trained on 10,000 URLs — paste any URL to check if it's safe.")
-st.divider()
+st.title("Phishing URL Detector")
+st.write("Paste a link to see if it looks like phishing. The link is only read as text and never opened.")
 
-# ── Input ─────────────────────────────────────────────────────────────────
-url = st.text_input("Enter a URL to analyze", placeholder="https://example.com/login")
+EXAMPLES = ["github.com/evanoseen", "en.wikipedia.org/wiki/Phishing",
+            "paypal-verify.com/login", "netflix-billing-update.com/account"]
 
-examples_legit   = ["https://github.com/evanoseen", "https://google.com/search?q=python",
-                    "https://linkedin.com/in/evanoseen"]
-examples_phishing= ["http://192.168.1.1/login.php", "http://secure-paypal-verify.xyz/account/update",
-                    "http://login-amazon-secure.tk/confirm-identity"]
 
-col1, col2 = st.columns(2)
-with col1:
-    st.caption("Try a legit URL:")
-    for e in examples_legit:
-        if st.button(e[:45] + "…" if len(e) > 45 else e, key=e):
-            url = e
-with col2:
-    st.caption("Try a phishing URL:")
-    for e in examples_phishing:
-        if st.button(e[:45] + "…" if len(e) > 45 else e, key=e):
-            url = e
+def use(example):
+    st.session_state.url = example
 
-st.divider()
 
-# ── Predict ───────────────────────────────────────────────────────────────
-if url:
-    feats = extract_features(url)
-    X = np.array([[v for v in feats.values()]])
-    pred  = model.predict(X)[0]
-    proba = model.predict_proba(X)[0]
+url = st.text_input("Link to check", key="url", placeholder="example.com/login", max_chars=2000)
+st.caption("Or try one of these:")
+cols = st.columns(2)
+for i, example in enumerate(EXAMPLES):
+    cols[i % 2].button(example, on_click=use, args=(example,), use_container_width=True)
 
-    phishing_pct = round(proba[1] * 100, 1)
-    legit_pct    = round(proba[0] * 100, 1)
-
-    if pred == 1:
-        st.error(f"⚠️ **PHISHING DETECTED** — {phishing_pct}% confidence")
+if url.strip():
+    clean = normalize(url)
+    if "." not in clean or " " in clean:
+        st.warning("That doesn't look like a link. Try something like example.com/login.")
     else:
-        st.success(f"✅ **LEGITIMATE** — {legit_pct}% confidence this URL is safe")
+        risk = float(model.predict_proba([clean])[0][1])
+        if risk >= 0.8:
+            st.error(f"**Looks like phishing.** Risk score {risk:.0%}.")
+        elif risk >= 0.4:
+            st.warning(f"**Not sure.** Risk score {risk:.0%}. Check the sender and the domain before you click.")
+        else:
+            st.success(f"**No strong signs of phishing.** Risk score {risk:.0%}.")
+        st.progress(risk)
+        found = signals(url)
+        if found:
+            st.write("Things to look at in this link:")
+            st.markdown("\n".join(f"* {s}" for s in found))
 
-    # Confidence bar
-    st.progress(phishing_pct / 100)
-    st.caption(f"Phishing risk score: {phishing_pct}%")
-
-    # Feature breakdown
-    with st.expander("🔬 Feature Analysis"):
-        col_a, col_b = st.columns(2)
-        items = list(feats.items())
-        half  = len(items) // 2
-        with col_a:
-            for k, v in items[:half]:
-                label = k.replace("_", " ").title()
-                color = "red" if (k in ["has_ip_address","has_suspicious_keyword",
-                                        "num_suspicious_keywords"] and v > 0) else "normal"
-                st.metric(label, v)
-        with col_b:
-            for k, v in items[half:]:
-                st.metric(k.replace("_", " ").title(), v)
-
-st.divider()
-st.caption("Built by Evan Oseen · Random Forest Classifier · scikit-learn · Python")
+with st.expander("How accurate is it?"):
+    st.write(
+        f"It was trained on {metrics['train_urls']:,} URLs and gets {metrics['accuracy']:.0%} right on "
+        f"{metrics['test_urls']:,} URLs from websites it never saw in training. It catches "
+        f"{metrics['recall']:.0%} of phishing links in that test and wrongly flags "
+        f"{metrics['false_alarm_rate']:.0%} of safe ones, so treat it as a second opinion."
+    )
+st.caption("Built by [Evan Oseen](https://www.evanoseen.com) with Python, scikit-learn and Streamlit.")
